@@ -9,8 +9,8 @@ import android.os.*;
 import android.util.DisplayMetrics;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
-import android.view.inputmethod.InputMethodManager;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.InputMethodManager;
 import java.io.*;
 import java.net.*;
 
@@ -126,15 +126,16 @@ public class RemoteAccessService extends AccessibilityService {
     }
 
     void click() {
+        AccessibilityNodeInfo n = hit(getRootInActiveWindow());
+        while (n != null) {
+            if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+            n = n.getParent();
+        }
         if (Build.VERSION.SDK_INT >= 24) {
             Path p = new Path();
             p.moveTo(cx, cy);
             dispatchGesture(new GestureDescription.Builder()
                     .addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null);
-        } else {
-            AccessibilityNodeInfo n = hit(getRootInActiveWindow());
-            while (n != null && !n.isClickable()) n = n.getParent();
-            if (n != null) n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         }
     }
 

@@ -9,10 +9,15 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -39,12 +44,13 @@ import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.Socket;
 import java.net.URLEncoder;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements SensorEventListener {
     static final int PORT = 8765, GRAY = 0xFF8A8A8A, RED = 0xFFD71921;
     SharedPreferences sp;
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -55,6 +61,10 @@ public class MainActivity extends Activity {
     TextView status;
     EditText ipE, pinE, typer;
     String lastSent = "";
+    SensorManager sm;
+    boolean gyro;
+    long gt;
+    float gax, gay;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -67,6 +77,11 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if ("tv".equals(sp.getString("role", ""))) tv();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (gyro && sm != null) { sm.unregisterListener(this); gyro = false; }
     }
 
     @Override protected void onDestroy() {
@@ -246,7 +261,50 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ---------- gyro ----------
+    void gyro(boolean on) {
+        gt = 0;
+        if (sm == null) sm = (SensorManager) getSystemService(SENSOR_SERVICE);
+        if (on) {
+            Sensor g = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (g == null) { Toast.makeText(this, "No gyroscope on this phone", Toast.LENGTH_SHORT).show(); return; }
+            sm.registerListener(this, g, SensorManager.SENSOR_DELAY_GAME);
+        } else sm.unregisterListener(this);
+        gyro = on;
+    }
+
+    @Override public void onSensorChanged(SensorEvent e) {
+        if (gt != 0) {
+            float dt = (e.timestamp - gt) / 1e9f;
+            float yaw = Math.abs(e.values[2]) < 0.03f ? 0 : e.values[2];
+            float pitch = Math.abs(e.values[0]) < 0.03f ? 0 : e.values[0];
+            gax -= yaw * dt * 1300f;
+            gay -= pitch * dt * 1300f;
+            int mx = (int) gax, my = (int) gay;
+            if (mx != 0 || my != 0) { send("MOVE " + mx + " " + my); gax -= mx; gay -= my; }
+        }
+        gt = e.timestamp;
+    }
+
+    @Override public void onAccuracyChanged(Sensor s, int a) { }
+
+    // ---------- voice ----------
+    void mic() {
+        try {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            startActivityForResult(i, 77);
+        } catch (Exception e) { Toast.makeText(this, "No voice input on this phone", Toast.LENGTH_SHORT).show(); }
+    }
+
     @Override protected void onActivityResult(int rq, int rs, Intent d) {
+        if (rq == 77) {
+            if (rs == RESULT_OK && d != null && typer != null) {
+                ArrayList<String> t = d.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (t != null && !t.isEmpty()) typer.append((typer.length() > 0 ? " " : "") + t.get(0));
+            }
+            return;
+        }
         IntentResult r = IntentIntegrator.parseActivityResult(rq, rs, d);
         if (r != null && r.getContents() != null && ipE != null) {
             String[] a = r.getContents().split(";");
@@ -280,6 +338,9 @@ public class MainActivity extends Activity {
         LinearLayout nav = box(false, Gravity.CENTER);
         nav.addView(btn("BACK", v -> send("BACK")), lw());
         nav.addView(btn("HOME", v -> send("HOME")), lw());
+        final TextView gb = btn("GYRO", null);
+        gb.setOnClickListener(v -> { gyro(!gyro); gb.setText(gyro ? "GYRO ●" : "GYRO"); gb.setTextColor(gyro ? RED : Color.WHITE); });
+        nav.addView(gb, lw());
         r.addView(nav, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout vol = box(false, Gravity.CENTER);
@@ -306,9 +367,12 @@ public class MainActivity extends Activity {
             }
         });
         tr.addView(typer, new LinearLayout.LayoutParams(0, -2, 1f));
-        tr.addView(btn("KB", v -> send("PICK")));
-        tr.addView(btn("ENTER", v -> send("ENTER")));
         r.addView(tr, lp());
+        LinearLayout ar = box(false, Gravity.CENTER);
+        ar.addView(btn("MIC", v -> mic()), lw());
+        ar.addView(btn("KB", v -> send("PICK")), lw());
+        ar.addView(btn("ENTER", v -> send("ENTER")), lw());
+        r.addView(ar, new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(r);
         ipE.setText(sp.getString("lip", ""));

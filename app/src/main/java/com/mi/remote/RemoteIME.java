@@ -3,9 +3,9 @@ package com.mi.remote;
 import android.inputmethodservice.InputMethodService;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
-import android.view.inputmethod.InputConnection;
 
 public class RemoteIME extends InputMethodService {
     static volatile RemoteIME inst;
